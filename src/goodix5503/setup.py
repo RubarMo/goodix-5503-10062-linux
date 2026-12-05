@@ -4,6 +4,7 @@ Normal execution runs as the desktop user and delegates four fixed helpers throu
 sudo.  Package installation never writes the sensor.  A new pairing is created
 only after an explicit warning/confirmation, with one fixed write and immediate
 readback.  No helper accepts a raw command, selector, payload, or secret value.
+Modified 2026-12-05: accept GF3258/GF3208_RTSEC_APP_10062 firmware identities.
 """
 
 from __future__ import annotations
@@ -30,8 +31,8 @@ from .probe import (
     probe,
 )
 from .provision import (
-    EXPECTED_FIRMWARE,
     EXPECTED_IAP,
+    SUPPORTED_FIRMWARES,
     WRITE_CONFIRMATION,
     _read_live_verification,
     provision_prepared_pairing,
@@ -114,7 +115,7 @@ def _root_check() -> dict[str, str]:
             iap = _decode_c_string(
                 session.request(COMMAND_GET_IAP_VERSION, b"\x19\x00")
             )
-            if firmware != EXPECTED_FIRMWARE or iap != EXPECTED_IAP:
+            if firmware not in SUPPORTED_FIRMWARES or iap != EXPECTED_IAP:
                 raise SetupError(
                     f"unsupported firmware/IAP: {firmware!r} / {iap!r}"
                 )

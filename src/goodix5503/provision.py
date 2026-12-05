@@ -4,6 +4,7 @@ There is deliberately no standalone mutator CLI. The public setup orchestrator
 can reach only this fixed operation after explicit confirmation. It accepts one
 fixed 96-byte white-box value and emits the official 0xbb010003 TLV with opcode
 0xe0. Firmware, registers and configuration are not writable here.
+Modified 2026-12-05: accept GF3258/GF3208_RTSEC_APP_10062 firmware identities.
 """
 
 from __future__ import annotations
@@ -41,6 +42,14 @@ from .whitebox import emulate_whitebox, find_pinned_wbdi, verify_known_vector
 
 COMMAND_PRESET_PSK_WRITE_R: Final = 0xE0
 EXPECTED_FIRMWARE: Final = "GF3258_RTSEC_APP_10063"
+SUPPORTED_FIRMWARES: Final = frozenset(
+    {
+        EXPECTED_FIRMWARE,
+        "GF3208_RTSEC_APP_10063",
+        "GF3258_RTSEC_APP_10062",
+        "GF3208_RTSEC_APP_10062",
+    }
+)
 EXPECTED_IAP: Final = "MILAN_RTSEC_IAP_10027"
 WRITE_CONFIRMATION: Final = "replace-unrecoverable-old-psk-with-prepared-key"
 
@@ -141,7 +150,7 @@ def provision_prepared_pairing(
         session.request(COMMAND_NOP, checksum=False)
         firmware = _decode_c_string(session.request(COMMAND_FIRMWARE_VERSION))
         iap = _decode_c_string(session.request(COMMAND_GET_IAP_VERSION, b"\x19\x00"))
-        if firmware != EXPECTED_FIRMWARE or iap != EXPECTED_IAP:
+        if firmware not in SUPPORTED_FIRMWARES or iap != EXPECTED_IAP:
             raise ProvisioningError(
                 f"unexpected target firmware/IAP: {firmware!r} / {iap!r}"
             )

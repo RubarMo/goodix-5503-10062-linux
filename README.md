@@ -1,8 +1,16 @@
-# goodix-5503-linux
+# goodix-5503-10062-linux
 
-A Linux driver for the Goodix `27c6:5503` fingerprint sensor found in many Lenovo laptops. The driver was developed through reverse engineering and is being tested in daily use on the developer's machine; recognition reliability is still being improved.
+> **Upstream attribution & license:** This repository is a derivative of [**Duro02/goodix-5503-linux**](https://github.com/Duro02/goodix-5503-linux) under `LGPL-2.1-or-later`, with full upstream git history and [LICENSE](LICENSE) preserved. Huge thanks to **Duro02** for reverse-engineering and building the driver, TLS/PSK pairing flow, white-box emulation, and SIGFM matcher integration — nearly all of the engineering in this repository is theirs.
 
-[中文版](README_zh.md)
+A Linux driver for the Goodix `27c6:5503` fingerprint scanner on **Lenovo ThinkPad E14 Gen 3** (and other Lenovo laptops) running `GF3208_RTSEC_APP_10062` / `GF3258_RTSEC_APP_10062` or `10063` firmware.
+
+### What this fork adds
+
+- **Firmware `10062` support** (`GF3208_RTSEC_APP_10062` / `GF3258_RTSEC_APP_10062` with IAP `MILAN_RTSEC_IAP_10027`, MCU chip ID `0x220f`, GF3258 DN2): fixes `goodix-5503-setup: unsupported firmware/IAP: 'GF3208_RTSEC_APP_10062' / 'MILAN_RTSEC_IAP_10027'` while keeping `10063` supported.
+- **Arch Linux OpenCV 5.1 build fix**: updates `packaging/arch/audit-package.sh` to accept distro OpenCV sonames (`libopencv_*.so.501` as well as `.so.500`).
+- **Verified hardware target**: tested end-to-end on Lenovo ThinkPad E14 Gen 3 (`20Y700AHGE`) on Arch Linux / Omarchy (PSK provisioning, TLS handshake, live capture, fingerprint enrollment, `fprintd-verify`, and `sudo` / `polkit` / lock screen PAM).
+
+[Upstream Chinese README](README_zh.md)
 
 ## Features
 
@@ -13,7 +21,7 @@ A Linux driver for the Goodix `27c6:5503` fingerprint sensor found in many Lenov
 ## Limitations
 
 - **Recognition rate**: controlled presses and rapid lock-screen retries can behave very differently. Version 1.94.100-41 fixes a retry calibration defect; switching between the old and fixed driver reproduced the improvement in real lock-screen tests with the same template. Subsequent tests also identified coverage lost when replacing a template. Some presses still fail. See the [controlled enrollment experiment](docs/recognition-experiment-2026-09-22.md) and [lock-screen investigation](docs/recognition-runtime-gap-2026-09-22.md); their small-sample results do not establish a long-term success rate.
-- **One device combination only**: sensor `27c6:5503` with firmware `GF3258_RTSEC_APP_10063` and IAP `MILAN_RTSEC_IAP_10027`. Other firmware/IAP versions are not supported.
+- **Supported device combinations**: sensor `27c6:5503` (chip ID `0x220f`) with firmware `GF3258_RTSEC_APP_10062`, `GF3208_RTSEC_APP_10062`, `GF3258_RTSEC_APP_10063`, or `GF3208_RTSEC_APP_10063` and IAP `MILAN_RTSEC_IAP_10027`. Other firmware/IAP versions are not supported.
 - **No firmware writes; no runtime PSK writes**: the driver and probe only read pairing state. A single fixed PSK write is available only through an explicitly invoked `goodix-5503-setup`, after warning that the existing Windows fingerprint pairing will stop working and requiring exact confirmation.
 
 ## Install
@@ -22,7 +30,7 @@ This assumes that fprintd and PAM are already installed/configured. On Arch, ins
 
 ```bash
 sudo pacman -S --needed base-devel git meson ninja gobject-introspection \
-  cairo opencv libgudev libgusb openssl pixman python python-pip curl innoextract
+  cairo opencv libgudev libgusb openssl pixman glib2-devel python python-pip curl innoextract
 bash packaging/arch/build-package.sh
 sudo pacman -U --noconfirm --overwrite "*" .tools/packages/libfprint-goodix5503-*.pkg.tar.zst
 ```

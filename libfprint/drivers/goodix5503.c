@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 /* Goodix GF3258/Milan 5503 image-device integration. */
+/* Modified 2026-12-05: accept GF3258/GF3208_RTSEC_APP_10062 firmware identities. */
 
 #define FP_COMPONENT "goodix5503"
 #include "fpi-log.h"
@@ -48,6 +49,8 @@
 
 static const char expected_firmware[] = "GF3258_RTSEC_APP_10063";
 static const char expected_post_reset_firmware[] = "GF3208_RTSEC_APP_10063";
+static const char expected_firmware_10062[] = "GF3258_RTSEC_APP_10062";
+static const char expected_post_reset_firmware_10062[] = "GF3208_RTSEC_APP_10062";
 
 static gboolean
 goodix5503_firmware_identity_matches (GByteArray *body, const gchar *expected)
@@ -1569,7 +1572,11 @@ goodix5503_firmware_done (FpiDeviceGoodix5503 *self,
     }
   if (!goodix5503_firmware_identity_matches (body, expected_firmware) &&
       !goodix5503_firmware_identity_matches (body,
-                                              expected_post_reset_firmware))
+                                              expected_post_reset_firmware) &&
+      !goodix5503_firmware_identity_matches (body,
+                                              expected_firmware_10062) &&
+      !goodix5503_firmware_identity_matches (body,
+                                              expected_post_reset_firmware_10062))
     {
       g_autofree gchar *identity = NULL;
       gsize text_len = 0;

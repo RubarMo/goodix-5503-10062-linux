@@ -134,8 +134,10 @@ fi
 needed=$(sed -n 's/.*Shared library: \[\([^]]*\)\].*/\1/p' "$tmp/dynamic")
 # GNU ld may elide the direct flann NEEDED entry with --as-needed because the
 # features module owns that dependency; require the modules directly used here.
-for dependency in libopencv_core.so.500 libopencv_features.so.500 libopencv_imgproc.so.500; do
-  grep -qx "$dependency" <<< "$needed"
+# Modified 2026-12-05: accept distro OpenCV soname versions (e.g. .so.500, .so.501).
+# soname version follows the distro's OpenCV (5.0 -> .so.500, 5.1 -> .so.501)
+for module in core features imgproc; do
+  grep -Eq "^libopencv_${module}\.so\.[0-9]+$" <<< "$needed"
 done
 if grep -Eq 'opencv_(world|dnn|highgui|video|videoio|calib3d|objdetect)|vtk|hdf' <<< "$needed"; then
   printf 'unexpected direct image/ML dependency\n' >&2
