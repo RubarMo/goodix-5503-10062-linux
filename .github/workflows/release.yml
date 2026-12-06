@@ -1,0 +1,141 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test-python-and-proto:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libglib2.0-dev libssl-dev pkg-config python3-venv
+      - name: Run Python unit tests
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -e '.[whitebox]'
+          PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
+      - name: Run C protocol, TLS, config, and security tests
+        run: bash scripts/test-libfprint-proto.sh
+
+  build-arch:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Arch build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git meson ninja \
+            gobject-introspection cairo opencv libgudev libgusb openssl pixman \
+            glib2-devel python fprintd python-gobject libnotify sudo
+      - name: Build Arch package
+        run: |
+          useradd -m builder
+          chown -R builder:builder .
+          su - builder -c "cd '$PWD' && bash packaging/arch/build-package.sh"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-package
+          path: .tools/packages/*.pkg.tar.zst
+
+  build-deb:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:24.04
+            distro_tag: ubuntu24.04
+          - image: debian:bookworm
+            distro_tag: debian12
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Debian/Ubuntu build dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            build-essential git patch meson ninja-build pkg-config dpkg-dev \
+            gobject-introspection libgirepository1.0-dev libglib2.0-dev \
+            libcairo2-dev libopencv-dev libgudev-1.0-dev libgusb-dev \
+            libssl-dev libpixman-1-dev python3
+      - name: Build .deb package (${{ matrix.distro_tag }})
+        env:
+          DISTRO_TAG: ${{ matrix.distro_tag }}
+        run: bash packaging/debian/build-deb.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-${{ matrix.distro_tag }}
+          path: .tools/packages/*.deb
+
+  build-rpm:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: fedora:41
+            distro_tag: fedora41
+          - image: fedora:42
+            distro_tag: fedora42
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Fedora build dependencies
+        run: |
+          dnf install -y gcc gcc-c++ git patch meson ninja-build pkgconf-pkg-config \
+            rpm-build gobject-introspection-devel glib2-devel cairo-devel \
+            opencv-devel libgudev-devel libgusb-devel openssl-devel pixman-devel \
+            python3 findutils
+      - name: Build .rpm package (${{ matrix.distro_tag }})
+        run: bash packaging/rpm/build-rpm.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rpm-${{ matrix.distro_tag }}
+          path: .tools/packages/*.rpm
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test-python-and-proto, build-arch, build-deb, build-rpm]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA256SUMS
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          ls -la
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true
+          body: |
+            Goodix `27c6:5503` fingerprint driver (`libfprint` v1.94.100 + SIGFM) with **`GF3208_RTSEC_APP_10062` / `GF3258_RTSEC_APP_10062`** and **`10063`** support, based on [**Duro02/goodix-5503-linux**](https://github.com/Duro02/goodix-5503-linux) (`LGPL-2.1-or-later`).
+
+            ### Included Packages (`x86_64` / `amd64`)
+            - **Arch Linux / Omarchy:** `libfprint-goodix5503-*.pkg.tar.zst`
+            - **Ubuntu 24.04 LTS:** `libfprint-goodix5503_*_ubuntu24.04_amd64.deb`
+            - **Debian 12 (Bookworm):** `libfprint-goodix5503_*_debian12_amd64.deb`
+            - **Fedora 41 & 42:** `libfprint-goodix5503-*.fc41.x86_64.rpm`, `libfprint-goodix5503-*.fc42.x86_64.rpm`
+
+            > **Using another distro or version?** Run `sudo bash scripts/install-from-source.sh` from the repository — it builds against your exact system OpenCV/OpenSSL versions.
+
+            ### After installing the package
+            Installing the package alone is not enough — you must pair your sensor's PSK once using `goodix-5503-setup` (see the [README](https://github.com/RubarMo/goodix-5503-10062-linux#step-2--pair-your-sensor-once)).
