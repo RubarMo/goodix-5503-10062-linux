@@ -1,55 +1,89 @@
-# goodix-5503-10062-linux
+# Goodix 27c6:5503 Fingerprint Driver for Linux (Firmware 10062 / ThinkPad E14 Gen 3)
 
-> **Upstream attribution & license:** This repository is a derivative of [**Duro02/goodix-5503-linux**](https://github.com/Duro02/goodix-5503-linux) under `LGPL-2.1-or-later`, with full upstream git history and [LICENSE](LICENSE) preserved. Huge thanks to **Duro02** for reverse-engineering and building the driver, TLS/PSK pairing flow, white-box emulation, and SIGFM matcher integration — nearly all of the engineering in this repository is theirs.
+> **Upstream attribution & license:** This project is a derivative of [**Duro02/goodix-5503-linux**](https://github.com/Duro02/goodix-5503-linux) under [`LGPL-2.1-or-later`](LICENSE), with the full upstream git history and license preserved. Huge thanks to **Duro02** for reverse-engineering the protocol and building the C `libfprint` driver, TLS/PSK pairing flow, white-box emulation, Arch packaging, and SIGFM matcher integration — nearly all of the engineering in this repository is theirs.
 
-A Linux driver for the Goodix `27c6:5503` fingerprint scanner on **Lenovo ThinkPad E14 Gen 3** (and other Lenovo laptops) running `GF3208_RTSEC_APP_10062` / `GF3258_RTSEC_APP_10062` or `10063` firmware.
+## Why this repository exists
 
-### What this fork adds
+Many Lenovo laptops — including the **Lenovo ThinkPad E14 Gen 3** — ship with the Goodix `27c6:5503` fingerprint sensor running application firmware **`GF3208_RTSEC_APP_10062`** (instead of `10063`). Upstream `Duro02/goodix-5503-linux` strictly pins `10063` and refuses to pair or activate `10062` devices:
 
-- **Firmware `10062` support** (`GF3208_RTSEC_APP_10062` / `GF3258_RTSEC_APP_10062` with IAP `MILAN_RTSEC_IAP_10027`, MCU chip ID `0x220f`, GF3258 DN2): fixes `goodix-5503-setup: unsupported firmware/IAP: 'GF3208_RTSEC_APP_10062' / 'MILAN_RTSEC_IAP_10027'` while keeping `10063` supported.
-- **Arch Linux OpenCV 5.1 build fix**: updates `packaging/arch/audit-package.sh` to accept distro OpenCV sonames (`libopencv_*.so.501` as well as `.so.500`).
-- **Verified hardware target**: tested end-to-end on Lenovo ThinkPad E14 Gen 3 (`20Y700AHGE`) on Arch Linux / Omarchy (PSK provisioning, TLS handshake, live capture, fingerprint enrollment, `fprintd-verify`, and `sudo` / `polkit` / lock screen PAM).
-
-[Upstream Chinese README](README_zh.md)
-
-## Features
-
-- **Fast capture**: cold activation takes a few seconds to calibrate. With the sensor state retained, preparation usually takes about 100 ms and an image arrives about 55 ms after touch detection. Quick retries reuse the confirmed lift baseline and background to avoid recalibrating during the next press; a USB reset requires cold activation again.
-- **Fresh enrolment**: collect 40 accepted presses in four guided groups, select 24 references, then require at least 6 matches in 8 new presses before completing. Those checks never enter the template. Near-identical samples are rejected, the enrolment quality gate is enabled by default, and completion waits for the final finger lift. See the [fresh-enrolment design and validation](docs/fresh-enrollment-2026-09-22.md).
-- **Safety**: fingerprint images are processed locally and templates stay on the machine; no false acceptance with a different finger has been observed so far (limited testing, see Limitations).
-
-## Limitations
-
-- **Recognition rate**: controlled presses and rapid lock-screen retries can behave very differently. Version 1.94.100-41 fixes a retry calibration defect; switching between the old and fixed driver reproduced the improvement in real lock-screen tests with the same template. Subsequent tests also identified coverage lost when replacing a template. Some presses still fail. See the [controlled enrollment experiment](docs/recognition-experiment-2026-09-22.md) and [lock-screen investigation](docs/recognition-runtime-gap-2026-09-22.md); their small-sample results do not establish a long-term success rate.
-- **Supported device combinations**: sensor `27c6:5503` (chip ID `0x220f`) with firmware `GF3258_RTSEC_APP_10062`, `GF3208_RTSEC_APP_10062`, `GF3258_RTSEC_APP_10063`, or `GF3208_RTSEC_APP_10063` and IAP `MILAN_RTSEC_IAP_10027`. Other firmware/IAP versions are not supported.
-- **No firmware writes; no runtime PSK writes**: the driver and probe only read pairing state. A single fixed PSK write is available only through an explicitly invoked `goodix-5503-setup`, after warning that the existing Windows fingerprint pairing will stop working and requiring exact confirmation.
-
-## Install
-
-This assumes that fprintd and PAM are already installed/configured. On Arch, install the build and setup prerequisites, then build the custom libfprint:
-
-```bash
-sudo pacman -S --needed base-devel git meson ninja gobject-introspection \
-  cairo opencv libgudev libgusb openssl pixman glib2-devel python python-pip curl innoextract
-bash packaging/arch/build-package.sh
-sudo pacman -U --noconfirm --overwrite "*" .tools/packages/libfprint-goodix5503-*.pkg.tar.zst
+```text
+goodix-5503-setup: unsupported firmware/IAP: 'GF3208_RTSEC_APP_10062' / 'MILAN_RTSEC_IAP_10027'
 ```
 
-The package also installs the fprintd keep-alive/no-core drop-ins, the suspend/resume restart hook, and an optional user warm-up unit. It never silently generates or writes a PSK.
+Hardware validation on a ThinkPad E14 Gen 3 (`20Y700AHGE`) showed that `GF3208_RTSEC_APP_10062` shares the same MCU chip ID (`0x220f`, `GF3258 DN2`), IAP (`MILAN_RTSEC_IAP_10027`), OTP/DAC derivation, POV check (`0xD6`), R-family PSK verification/write (`0xE4`/`0xE0`), TLS handshake (`0xD0`), runtime config upload (`0x90`), FDT, and encrypted image capture (`0x20`/`0xB2`). Extending the firmware pin allows the full driver, enrollment, `fprintd-verify`, and PAM (`sudo`, `polkit`, lock screen) to work **without flashing or downgrading sensor firmware**.
 
-### PSK pairing (mandatory first-use check)
+This repository also fixes the Arch Linux package audit check for **OpenCV 5.1** (`libopencv_*.so.501`) and documents the required `glib2-devel` (`glib-mkenums`) build dependency.
 
-The host and sensor must share the same 32-byte PSK or TLS cannot start. Installing libfprint alone is insufficient. Setup first performs a read-only comparison with `/var/lib/fprint/goodix5503/psk.bin`; a match exits without writing. Otherwise it requires exact interactive confirmation, creates a random PSK, backs up the readable old records, performs one fixed provisioning write with immediate readback, and atomically installs a root-owned `0600` host key.
+## Tested hardware & supported firmware
 
-Install the setup tool and run its initial check as the desktop user. Do not prefix it with `sudo`; it invokes sudo only for a few fixed helpers:
+| Field | Value |
+| --- | --- |
+| **USB ID** | `27c6:5503` (Shenzhen Goodix Technology Co., Ltd.) |
+| **MCU Chip ID** | `0x220f` (`GF3258 DN2`) |
+| **Supported App Firmware** | `GF3208_RTSEC_APP_10062`, `GF3258_RTSEC_APP_10062`, `GF3208_RTSEC_APP_10063`, `GF3258_RTSEC_APP_10063` |
+| **Supported IAP** | `MILAN_RTSEC_IAP_10027` |
+| **Verified Laptop** | Lenovo ThinkPad E14 Gen 3 (`20Y700AHGE`, AMD Ryzen 7 5700U) |
+| **Verified OS** | Arch Linux / Omarchy (OpenCV 5.1, `fprintd` 1.94.5) |
+
+Other Goodix USB PIDs, chip IDs, or IAP versions are not supported.
+
+## Changes from upstream (`Duro02/goodix-5503-linux`)
+
+| File | Change |
+| --- | --- |
+| [`libfprint/drivers/goodix5503.c`](libfprint/drivers/goodix5503.c) | Accept `GF3258_RTSEC_APP_10062` and `GF3208_RTSEC_APP_10062` alongside both `10063` identity strings. |
+| [`src/goodix5503/provision.py`](src/goodix5503/provision.py) | Add `SUPPORTED_FIRMWARES` including `10062` while keeping `MILAN_RTSEC_IAP_10027` and confirmation gates intact. |
+| [`src/goodix5503/setup.py`](src/goodix5503/setup.py) | Check against `SUPPORTED_FIRMWARES` in `_root_check()`. |
+| [`packaging/arch/audit-package.sh`](packaging/arch/audit-package.sh) | Match `libopencv_{core,features,imgproc}.so.<n>` so Arch's OpenCV 5.1 (`.so.501`) passes the package audit. |
+
+## Step-by-step installation (Arch Linux / Omarchy)
+
+### 1. Check your sensor and install prerequisites
+
+Confirm your laptop has the `27c6:5503` device and install build dependencies (including `glib2-devel` for `glib-mkenums` and `opencv` for SIGFM):
+
+```bash
+lsusb -d 27c6:5503
+
+sudo pacman -S --needed base-devel git meson ninja gobject-introspection \
+  cairo opencv libgudev libgusb openssl pixman glib2-devel python python-pip curl innoextract
+```
+
+Clone this repository:
+
+```bash
+git clone https://github.com/RubarMo/goodix-5503-10062-linux.git
+cd goodix-5503-10062-linux
+```
+
+### 2. Optional read-only probe (no writes)
+
+Create the Python virtual environment and run the strictly read-only probe to check your firmware, IAP, and PSK state before changing anything:
 
 ```bash
 python -m venv .venv
 .venv/bin/pip install -e '.[whitebox]'
-.venv/bin/goodix-5503-setup
+sudo .venv/bin/goodix-5503-probe --check-psk-state
 ```
 
-If it reports `already-paired-no-write`, the existing PSK is ready and no other pairing command is needed. If it reports that the pinned official encoder is missing, run:
+Expect `"firmware": "GF3208_RTSEC_APP_10062"` (or `10063`) and `"iap": "MILAN_RTSEC_IAP_10027"`.
+
+### 3. Build and install `libfprint-goodix5503`
+
+Build the reproducible Arch package (runs protocol, SIGFM, and audit checks twice) and install it:
+
+```bash
+bash packaging/arch/build-package.sh
+sudo pacman -U --overwrite "*" .tools/packages/libfprint-goodix5503-*.pkg.tar.zst
+sudo systemctl restart fprintd.service
+fprintd-list "$USER"
+```
+
+`fprintd-list "$USER"` should detect `Goodix GF3258 Milan 5503`. The package also installs systemd helpers (fprintd keep-alive, core-dump prevention, suspend/resume restart hook, and an optional warm-up unit — see [`packaging/systemd/README.md`](packaging/systemd/README.md)).
+
+### 4. One-time PSK pairing
+
+The host and sensor must share a 32-byte PSK before TLS image capture can work. Download and extract the official Lenovo Windows driver package (used locally via Unicorn emulation of `SecWhiteEncrypt` — never installed or flashed to the sensor), then run the interactive setup tool **as your normal desktop user (not `sudo`)**:
 
 ```bash
 bash scripts/download-windows-drivers.sh
@@ -57,74 +91,56 @@ bash scripts/extract-windows-drivers.sh
 .venv/bin/goodix-5503-setup
 ```
 
-A clean Linux installation normally has no host PSK, so new users will usually follow the second path. Setup warns that Windows fingerprint pairing will stop working and requires the displayed confirmation text; without confirmation it does not generate a key, create a backup, or write the sensor.
+> **Important:** `goodix-5503-setup` **never modifies or flashes sensor firmware**, and never runs silently on install. It backs up readable sensor PSK records to `artifacts/device-backup/`, warns you that replacing the sensor PSK will break existing Windows Hello pairing, requires typing `REPLACE WINDOWS PAIRING` to confirm, writes the new random PSK once, verifies readback, and installs `/var/lib/fprint/goodix5503/psk.bin` (`0600`, root-owned).
 
-Provisioning is never run by package install or upgrade. An ambiguous write is not retried automatically. Keep the owner-only files under `artifacts/device-backup/` and rerun setup; it preserves the original backup, validates the prepared key, and first checks whether the sensor already committed it.
+### 5. Enroll, verify, and manage fingerprints
 
-## Usage
+- **On Omarchy** (enrolls and configures PAM for `sudo`, `polkit`, and lock screen):
+  ```bash
+  omarchy setup security fingerprint
+  ```
+- **Guided terminal enrollment** (works on any Arch setup with `fprintd` PAM already configured; ~49 presses, lift fully between presses):
+  ```bash
+  goodix5503-enroll --finger right-index-finger
+  ```
+- **Manage and test enrolled fingers**:
+  ```bash
+  fprintd-list "$USER"
+  fprintd-verify
+  fprintd-delete "$USER" -f right-index-finger
+  ```
 
-Use your existing system fingerprint settings to enrol a finger. Standard fprintd clients use the driver’s collection, selection and checks. An optional terminal guide adds placement and pacing prompts:
+## Safety guarantees & rollback
 
-```bash
-goodix5503-enroll --finger right-index-finger
-```
+- **No firmware writes:** Nothing in this repo erases or flashes sensor firmware.
+- **No secrets in git:** [`.gitignore`](.gitignore) excludes `artifacts/device-backup/`, `artifacts/windows-driver/`, `.tools/`, and `.venv/`.
+- **Rollback to distro `libfprint` at any time:**
+  ```bash
+  sudo pacman -S libfprint   # or libfprint-git on Omarchy
+  sudo systemctl restart fprintd.service
+  ```
 
-Use the same finger throughout. Allow about 49 presses plus retries: one fprintd duplicate check, 40 training samples, followed by 8 checks using your natural unlocking motion. Keep your finger off the sensor until each ready prompt. Poor or duplicate training samples do not advance progress. Fewer than 6 successful checks means enrolment fails; repeat with more varied natural placement. Passing this short check is not a guarantee of a particular long-term unlock rate.
+## Documentation & tests
 
-The `1.94.100-45` guide asks you to use your usual unlock pressure and return your whole hand to the keyboard or mouse between presses. Ready prompts wait at least 2.5 seconds between presses and 6 seconds after each group; allow about 3–5 minutes. These pauses delay prompts, not the sensor. After fresh enrolment on 2026-09-23, five independent lock-screen rounds each succeeded on the first press; nine wrong-finger presses were rejected. This small sample does not establish a long-term success rate. See the [full results](docs/fresh-enrollment-2026-09-22.md).
+- Upstream design, enrollment, and protocol notes in [`docs/`](docs/):
+  - [Fresh enrolment design and validation](docs/fresh-enrollment-2026-09-22.md)
+  - [Driver & matcher architecture](docs/libfprint-driver-plan.md)
+  - [10063 protocol sequence & evidence](docs/official-10063-sequence.md)
+  - [Systemd helpers](packaging/systemd/README.md)
+  - [Upstream Chinese README](README_zh.md)
+- Offline test suites (no hardware required):
+  ```bash
+  PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
+  bash scripts/test-libfprint-proto.sh
+  ```
 
-The helper uses the standard fprintd API and requests authorization through the desktop when needed. `--no-notify` uses terminal prompts only. It refuses to overwrite an existing finger unless you pass `--replace`: fprintd deletes that finger's previous template as soon as re-enrolment starts, and cancellation does not restore it. Standard `fprintd-enroll -f right-index-finger "$USER"` also uses the driver selection and checks, but lacks the helper's placement guidance and replacement guard. fprintd reports 49 stages including its initial duplicate check; the driver uses 48.
+## Credits & license
 
-The optional guide defaults to concise English; use `--language zh` for Chinese. No standalone application or menu entry is installed. System settings retain their own interface and do not display the optional guide’s timed prompts.
+All credit for the reverse engineering, driver architecture, security model, and SIGFM integration goes to [**Duro02/goodix-5503-linux**](https://github.com/Duro02/goodix-5503-linux) and the open-source projects it builds upon:
 
-Any login manager with fprintd configured in PAM can then unlock with a fingerprint. To keep the sensor "warm" between unlocks, fprintd must stay running. The Arch package installs the `--no-timeout` drop-in under `/usr/lib/systemd/system/fprintd.service.d/`; see `packaging/systemd/README.md` for manual source deployments.
+- [libfprint](https://gitlab.freedesktop.org/libfprint/libfprint) (`LGPL-2.1-or-later`): driver framework, state machine, enrolment/verification flow (pinned to upstream commit `80a4b5ec...`; not vendored in this repo).
+- [goodix-fp-linux-dev/goodix-fp-dump](https://github.com/goodix-fp-linux-dev/goodix-fp-dump) ([MIT](https://github.com/goodix-fp-linux-dev/goodix-fp-dump/blob/master/LICENSE), reference commits `cc43bb3b`, `718ee3c1`): 5503 protocol framing reference (`0xa0` outer frame, checksums, command set).
+- [goodix-fp-linux-dev/libfprint SIGFM branch](https://github.com/goodix-fp-linux-dev/libfprint/tree/0x00002a/libfprint-sigfm) (`LGPL-2.1-or-later`, reference commit `7ebe0c80`): SIFT + CLAHE + geometric matching (`sigfm.cpp/hpp` retain upstream copyright headers).
+- [AndyHazz/goodix53x5-libfprint](https://github.com/AndyHazz/goodix53x5-libfprint) (reference commit `309d4c69`): referenced only for SIGFM integration wiring.
 
-## Safety and probing
-
-The probe tool only allows a small set of read-only commands:
-
-- `NOP`: wake/sync the device;
-- `FIRMWARE_VERSION`: read the application firmware version;
-- `GET_IAP_VERSION`: read the IAP version;
-- `PRESET_PSK_READ`: optional, read-only. Reads the official R-family `0xbb020007` verification record and the `0xbb010002` DPAPI record. `0xbb010003` is a write-only MCU white-box input (hardware-tested unreadable) and is never read again; check mode reports metadata only, backup mode saves opaque raw records but never prints record contents or plaintext keys.
-
-The probe CLI still blocks firmware, PSK, config, reset, register writes and image capture. The pairing and experimental runtime modules in this repo have fixed, bounded command sets; they do not expose a generic raw-command interface through the probe CLI. Firmware/IAP writes and arbitrary protected-record writes remain prohibited or separately approved persistent operations.
-
-"Non-persistent" does not mean zero risk: the probe still sends query commands over USB. If the firmware misbehaves the device may become unresponsive until a reboot or full shutdown. The probe never modifies Flash, PSK or IAP; only the separately confirmed setup workflow can make its one bounded PSK write.
-
-## Probing hardware
-
-The following commands only use the fixed read-only command set:
-
-```bash
-sudo .venv/bin/goodix-5503-probe
-sudo .venv/bin/goodix-5503-probe --check-psk-state
-sudo .venv/bin/goodix-5503-probe --inspect-protected-record
-sudo .venv/bin/goodix-5503-probe --backup-protected-record
-sudo .venv/bin/goodix-5503-probe --backup-rollback-set
-```
-
-PSK state is not queried by default. Protected-record operations first set and verify `PR_SET_DUMPABLE=0` and `RLIMIT_CORE=0`; any failure aborts before USB access. Check mode prints only length and SHA-256. Backup mode closes the USB session, permanently drops root, re-verifies non-dumpable state, then does filesystem work as the original user; root-owned file writes are refused. Records are committed via `0600` temp files, `fsync` and exclusive hard links; existing files are only byte-verified, never overwritten. Readable backups are `0xbb010002` and `0xbb020007`; `0xbb010003` returns status `0x01` on read (write-only MCU pairing input, cannot be backed up). The backup directory is `0700` and Git-ignored; all mutable memory copies are overwritten after use. Old state can be verified after reprovisioning, but the original PSK cannot be fully restored.
-
-## Deploying the systemd helpers
-
-The repo ships systemd configuration (`packaging/systemd/`): fprintd keep-alive, core-dump prevention, wake-up auto-restart (fixes the suspend/resume claim race, upstream libfprint #731), and optional login warm-up. The Arch package installs the first three plus the disabled warm-up unit. Debug logging, fingerprint-image dumps, and the experimental quality gate are never installed by default. See `packaging/systemd/README.md` for manual deployment.
-
-## Development
-
-- `src/goodix5503/`: the read-only probe and explicitly confirmed pairing setup CLIs
-- `libfprint/`: the C driver, the SIGFM matcher, and the libfprint patch
-- Tests (no hardware needed): `PYTHONPATH=src python -m unittest discover -s tests -v`
-
-Matcher parameters and the template format are versioned: any change to feature extraction, match semantics or the decision threshold must bump the template format version, or old templates will be rejected. Details in `docs/libfprint-driver-plan.md`.
-
-## Upstream references and license
-
-This project stands on the shoulders of the following open-source work:
-
-- [libfprint](https://gitlab.freedesktop.org/libfprint/libfprint) (LGPL-2.1-or-later): driver framework, state machine, enrolment/verification flow. Builds are pinned to upstream commit `80a4b5ec...`; this repo does not include libfprint code.
-- [goodix-fp-linux-dev/goodix-fp-dump](https://github.com/goodix-fp-linux-dev/goodix-fp-dump) ([MIT](https://github.com/goodix-fp-linux-dev/goodix-fp-dump/blob/master/LICENSE), reference commit `cc43bb3b`, `718ee3c1`): the 5503 protocol frame format (`0xa0` outer frame, checksums, command set). Interface reference only; their code is not copied.
-- [goodix-fp-linux-dev/libfprint SIGFM branch](https://github.com/goodix-fp-linux-dev/libfprint/tree/0x00002a/libfprint-sigfm) (LGPL-2.1-or-later, reference commit `7ebe0c80`): how SIFT + CLAHE + mutual/geometric matching plugs into libfprint; `sigfm.cpp/hpp` keep the upstream copyright headers (three authors, 2022) and are distributed under LGPL.
-- [AndyHazz/goodix53x5-libfprint](https://github.com/AndyHazz/goodix53x5-libfprint) (reference commit `309d4c69`): that repo has **no LICENSE file**; we only referenced how it wires SIGFM to a Goodix sensor, no code was copied. The driver, protocol, TLS, config and persistent format in this project are independent implementations.
-
-This project is licensed under `LGPL-2.1-or-later`. The official Windows driver binaries, device credentials (PSK/backups/templates) and local fingerprint images are not distributed with this repo.
+This project is licensed under [`LGPL-2.1-or-later`](LICENSE). Proprietary Windows binaries, device credentials (PSK/backups/templates), and local fingerprint images are not distributed with this repository.
