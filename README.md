@@ -69,7 +69,7 @@ If your distro isn't listed above (e.g. Linux Mint, Pop!_OS, openSUSE, newer Ubu
    - **Ubuntu / Debian / Mint / Pop!_OS:**
      ```bash
      sudo apt update
-     sudo apt install -y build-essential git patch meson ninja-build pkg-config \
+     sudo apt install -y build-essential git patch meson ninja-build pkg-config udev \
        gobject-introspection libgirepository1.0-dev libglib2.0-dev libcairo2-dev \
        libopencv-dev libgudev-1.0-dev libgusb-dev libssl-dev libpixman-1-dev \
        python3 python3-venv python3-pip python3-gi fprintd libpam-fprintd curl innoextract
